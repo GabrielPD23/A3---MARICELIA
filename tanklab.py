@@ -566,8 +566,14 @@ class TankLab(arcade.Window):
         label.color = color
         label.draw()
 
+    @property
+    def world_scale(self):
+        return min(PIXELS_X, SKY_PIXELS / self.sky)
+
     def world(self, x, y):
-        return WORLD_X + x * PIXELS_X, GROUND_Y + y * SKY_PIXELS / self.sky
+        scale = self.world_scale
+        center_x = WORLD_X + PIXELS_X * WORLD_WIDTH / 2
+        return center_x + (x - WORLD_WIDTH / 2) * scale, GROUND_Y + y * scale
 
     def current_trajectory(self):
         game = self.game
@@ -640,7 +646,7 @@ class TankLab(arcade.Window):
         for mx in range(0, 101, 10):
             x, y = self.world(mx, 0)
             arcade.draw_line(x, y, x, y + SKY_PIXELS, (209, 220, 210, 28))
-            self.text(f"gridx{mx}", f"{mx}", x, 248, 9, MUTED, anchor="center", font=MONO)
+            self.text(f"gridx{mx}", f"{mx}", x, 226, 9, MUTED, anchor="center", font=MONO)
 
         step = 10 if self.sky <= 75 else 25 if self.sky <= 150 else 50
         for my in range(step, int(self.sky), step):
@@ -708,68 +714,62 @@ class TankLab(arcade.Window):
         if not layers:
             return
 
-        left, _ = self.world(WALL_LEFT, 0)
-        right, _ = self.world(WALL_RIGHT, 0)
-        width = right - left
-        for i in range(layers):
-            _, bottom = self.world(0, i * LAYER_HEIGHT)
-            _, top = self.world(0, (i + 1) * LAYER_HEIGHT)
-            height = top - bottom
-            fill((left - 2, bottom, width + 4, height), (39, 38, 32))
-            fill((left, bottom + 2, width, height - 4), (112, 106, 88))
-            fill((left + width * 0.78, bottom + 2, width * 0.22, height - 4), (78, 76, 63))
-            fill((left + 2, top - 4, width - 4, 2), (169, 155, 115))
+        scale = self.world_scale
+        left, ground = self.world(WALL_LEFT, 0)
+        width = (WALL_RIGHT - WALL_LEFT) * scale
+        height = LAYER_HEIGHT * scale
+        margin = 0.22 * scale
 
-            for bolt in (left + 8, right - 8):
-                arcade.draw_circle_filled(bolt, bottom + height * 0.5, 2.0, (49, 48, 41))
-            seam = left + width * (0.38 if i % 2 else 0.57)
-            arcade.draw_line(seam, bottom + 3, seam, top - 4, (79, 75, 62), 1)
+        for layer in range(layers):
+            bottom = ground + layer * height
+            fill((left, bottom, width, height), (39, 38, 32))
+            fill((left + margin, bottom + margin,
+                  width - 2 * margin, height - 2 * margin), (112, 106, 88))
+            fill((left + width * 0.78, bottom + margin,
+                  width * 0.22 - margin, height - 2 * margin), (78, 76, 63))
+            fill((left + margin, bottom + height - 2 * margin,
+                  width - 2 * margin, margin), (169, 155, 115))
+            for bolt in (left + scale, left + width - scale):
+                arcade.draw_circle_filled(bolt, bottom + height / 2, 0.25 * scale, (49, 48, 41))
 
-        self.text(
-            "wall_hp", f"MURALHA  {layers}/3", (left + right) / 2, top + 8,
-            9, GOLD, anchor="center", font=MONO,
-        )
+        self.text("wall_hp", f"MURALHA  {layers}/3", left + width / 2,
+                  ground + layers * height + 8, 9, GOLD, anchor="center", font=MONO)
 
     def draw_tank(self, side):
         tank = self.game.tanks[side]
         color = TEAM_COLORS[side]
+        scale = self.world_scale
         x, ground = self.world(tank.x, 0)
-        scale_y = SKY_PIXELS / self.sky
-        track_height = max(4.0, 1.18 * scale_y)
-        shadow = (15, 20, 19)
+        dark = (15, 20, 19)
 
-        arcade.draw_ellipse_filled(x, ground - 3, 65, 9, (13, 19, 18, 160))
-        fill((x - 25, ground + 1, 50, track_height), shadow)
-        fill((x - 22, ground + 2, 44, max(2, track_height - 2)), (48, 57, 53))
+        arcade.draw_ellipse_filled(x, ground - 0.35 * scale,
+                                  8.2 * scale, 1.1 * scale, (13, 19, 18, 160))
+        fill((x - 3 * scale, ground + 0.10 * scale, 6 * scale, 1.15 * scale), dark)
+        fill((x - 2.75 * scale, ground + 0.25 * scale,
+              5.5 * scale, 0.84 * scale), (48, 57, 53))
         for i in range(-2, 3):
-            arcade.draw_ellipse_filled(x + i * 9, ground + track_height / 2 + 1,
-                                       6, max(2, track_height * 0.65), (122, 131, 114))
+            arcade.draw_circle_filled(x + i * 1.08 * scale, ground + 0.67 * scale,
+                                      0.34 * scale, (122, 131, 114))
 
-        hull_low = ground + track_height
-        hull_top = ground + 2.35 * scale_y
-        hull_top = max(hull_low + 2, hull_top)
-        arcade.draw_polygon_filled(
-            [(x - 25, hull_low), (x - 16, hull_top),
-             (x + 17, hull_top), (x + 26, hull_low)], color
-        )
-        arcade.draw_line(x - 15, hull_top, x + 16, hull_top, WHITE, 1)
-        pivot_x, pivot_y = self.world(tank.x, BARREL_PIVOT)
-        tip = self.game.preview(side)
-        muzzle_x, muzzle_y = self.world(tip.x0, tip.y0)
-        arcade.draw_line(pivot_x, pivot_y, muzzle_x, muzzle_y, shadow, 7)
-        arcade.draw_line(pivot_x, pivot_y, muzzle_x, muzzle_y, color, 4)
-        arcade.draw_circle_filled(pivot_x, pivot_y, max(3, 0.57 * scale_y), color)
-        arcade.draw_circle_filled(muzzle_x, muzzle_y, 2, WHITE)
+        hull = [self.world(tank.x + dx, y) for dx, y in
+                ((-3, 1.15), (-2, 2.42), (2, 2.42), (3, 1.15))]
+        arcade.draw_polygon_filled(hull, color)
+
+        px, py = self.world(tank.x, BARREL_PIVOT)
+        shot = self.game.preview(side)
+        mx, my = self.world(shot.x0, shot.y0)
+        arcade.draw_line(px, py, mx, my, dark, 0.88 * scale)
+        arcade.draw_line(px, py, mx, my, color, 0.48 * scale)
+        arcade.draw_circle_filled(px, py, 0.60 * scale, color)
+        arcade.draw_circle_filled(mx, my, 0.25 * scale, WHITE)
+
         if tank.armored:
-            arcade.draw_arc_outline(x, ground + 5, 69, 39, (*color, 165), 12, 168, 2)
-
-        self.text(
-            f"unit{side}", "VOCÊ" if side == 0 else "CPU",
-            x, ground - 20, 9, color, bold=True, anchor="center",
-        )
-
+            arcade.draw_arc_outline(x, ground + 0.62 * scale, 8.7 * scale,
+                                    4.9 * scale, (*color, 165), 12, 168, 0.25 * scale)
+        self.text(f"unit{side}", "VOC\u00ca" if side == 0 else "CPU",
+                  x, ground - 20, 9, color, bold=True, anchor="center")
         if side == 0 and self.game.ready:
-            arcade.draw_line(pivot_x, pivot_y, pivot_x + 45, pivot_y, (*GOLD, 115), 1)
+            arcade.draw_line(px, py, px + 5.7 * scale, py, (*GOLD, 115), 1)
 
     def draw_math(self, shot, contact, t, preview):
         game = self.game
