@@ -69,9 +69,9 @@ class Difficulty:
 
 
 LEVELS = (
-    Difficulty("Fácil", 2.00, 10, 5.8, 3.20, 8, 1.23, 2.15),
-    Difficulty("Normal", 1.40, 5, 3.1, 2.95, 4, 0.53, 1.65),
-    Difficulty("Difícil", 0.10, 1, 0.4, 0.18, 0.12, 0.05, 0.40),
+    Difficulty("Fácil", 1.00, 10, 5.8, 3.20, 8, 0.15, 2.15),
+    Difficulty("Normal", 0.60, 5, 3.1, 2.95, 4, 0.30, 1.65),
+    Difficulty("Difícil", 0.25, 1, 0.4, 0.18, 1, 0.40, 0.40),
 )
 
 
