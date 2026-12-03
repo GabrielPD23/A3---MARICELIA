@@ -1,4 +1,4 @@
-"""Tank Lab — duelo de artilharia 2D com Arcade 3.3.3."""
+"""TankMath — duelo de artilharia 2D com Arcade 3.3.3."""
 from __future__ import annotations
 
 import math
@@ -508,7 +508,7 @@ class Particle:
 class TankLab(arcade.Window):
     def __init__(self):
         super().__init__(
-            1088, 680, "Tank Math | Desfiladeiro",
+            1088, 680, "TankMath | Desfiladeiro",
             resizable=True, update_rate=1 / 60, draw_rate=1 / 60, vsync=True,
         )
         self.camera = arcade.Camera2D(
@@ -658,7 +658,7 @@ class TankLab(arcade.Window):
             self.draw_overlay()
 
     def draw_header(self):
-        self.text("title", "TANK MATH", 24, 742, 33, GOLD, bold=True, font=TITLE_FONT)
+        self.text("title", "TANKMATH", 24, 742, 33, GOLD, bold=True, font=TITLE_FONT)
         self.text("map", "DESFILADEIRO", 27, 716, 11, MUTED, bold=True)
         self.text(
             "score", f"PLACAR  {self.score[0]} × {self.score[1]}", 142, 716, 11,
@@ -723,6 +723,7 @@ class TankLab(arcade.Window):
 
         self.draw_wall()
         if preview and game.ready and self.show_guide:
+            self.draw_vectors(shot)
             portion = LEVELS[game.level].guide
             for i in range(1, 34):
                 time = contact.time * portion * i / 33
@@ -766,6 +767,23 @@ class TankLab(arcade.Window):
                         f"damage{side}", f"−{amount}", tx, 318 + game.timer * 22,
                         24, RED, bold=True, anchor="center", font=TITLE_FONT,
                     )
+
+    def draw_vectors(self, shot):
+        """Decompõe v₀ em vx (horizontal) e vy (vertical), na ponta do canhão."""
+        k = 0.18  # metros desenhados por m/s
+        x0, y0 = self.world(shot.x0, shot.y0)
+        xe, _ = self.world(shot.x0 + shot.vx * k, shot.y0)
+        xf, yf = self.world(shot.x0 + shot.vx * k, shot.y0 + shot.vy0 * k)
+        side = 1 if shot.vx > 0 else -1
+        arcade.draw_line(x0, y0, xe, y0, (*GOLD, 220), 2)
+        arcade.draw_line(xe, y0, xf, yf, (*TEAL, 220), 2)
+        arcade.draw_line(x0, y0, xf, yf, (*WHITE, 235), 2)
+        self.text("vec_x", f"vx {abs(shot.vx):.1f}", xe + side * 6, y0 - 14, 9,
+                  GOLD, anchor="center", font=MONO)
+        self.text("vec_y", f"vy {shot.vy0:.1f}", xf + side * 24, (y0 + yf) / 2, 9,
+                  TEAL, anchor="center", font=MONO)
+        self.text("vec_v", f"v₀ {shot.speed:.1f}", xf, yf + 9, 9,
+                  WHITE, anchor="center", font=MONO)
 
     def draw_wall(self):
         layers = self.game.layers
@@ -865,9 +883,12 @@ class TankLab(arcade.Window):
             self.text(f"formula_{key}", formula, 955, row, 10, MUTED)
             self.text(f"value_{key}", result, 1232, row, 12, anchor="right", font=MONO)
 
-        self.text("time", f"Tempo {t:.2f} s  ·  g = {GRAVITY:g} m/s²", 952, 438, 10, MUTED)
-        self.text("peak", f"Altura do vértice livre  {shot.peak:.1f} m", 952, 414, 11)
-        arcade.draw_line(950, 397, 1238, 397, LINE, 1)
+        reach = shot.speed ** 2 * math.sin(math.radians(2 * shot.angle)) / GRAVITY
+        self.text("time", f"Tempo {t:.2f} s  ·  g = {GRAVITY:g} m/s²", 952, 446, 10, MUTED)
+        self.text("peak", f"Altura do vértice livre  {shot.peak:.1f} m", 952, 427, 11)
+        self.text("reach", "Alcance horiz.  R = v₀² sen(2θ)/g", 952, 408, 10, MUTED)
+        self.text("reach_v", f"{reach:.1f} m", 1232, 407, 12, anchor="right", font=MONO)
+        arcade.draw_line(950, 394, 1238, 394, LINE, 1)
 
         actual_contact = not preview and game.phase in ("impact", "over")
         if preview:
@@ -942,17 +963,18 @@ class TankLab(arcade.Window):
             self.text("help_title", "COMO JOGAR", 266, 552, 28, GOLD,
                       bold=True, font=TITLE_FONT)
             instructions = (
-                "Contra a CPU: A / D movem até 8 m. ↑ / ↓ ângulo, ← / → velocidade.",
+                "Contra a CPU: A / D movem até 8 m. Seta cima/baixo = ângulo; esquerda/direita = velocidade.",
                 "Espaço dispara. Mover ou disparar encerra o turno.",
                 "Ao mover, você reduz em 35% o dano recebido até sua próxima vez.",
                 "1x1 (tecla 4), jogam em turnos, e o Espaço dispara para quem está na vez:",
                 "   Jogador 1: A / D move · W / S ângulo · Q / E velocidade.",
-                "   Jogador 2: ← / → move · ↑ / ↓ ângulo · vírgula / ponto velocidade.",
+                "   Jogador 2: setas esquerda/direita movem · cima/baixo ângulo · vírgula/ponto velocidade.",
                 "Impactos derrubam a muralha. Tiros altos ganham dano na descida.",
                 "1 / 2 / 3 CPU · 4 1x1 · P pausa · V ritmo · T guia · H ou Esc fecham.",
+                "Modelo: movimento 2D, g = 9,81 m/s² constante e sem resistência do ar.",
             )
             for i, line in enumerate(instructions):
-                self.text(f"help{i}", line, 266, 503 - i * 36, 13)
+                self.text(f"help{i}", line, 266, 503 - i * 32, 13)
         elif game.phase == "over":
             panel((206, 387, 524, 179), BG, GOLD)
             if game.winner is None:
