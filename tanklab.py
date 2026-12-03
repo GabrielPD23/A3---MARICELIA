@@ -513,6 +513,7 @@ class TankLab(arcade.Window):
         self.particles = []
         self.fx_rng = random.Random()
         self.audio_clips = {}
+        self.score = [0, 0]
         for event, filename in (
             ("fire", "hit4.wav"),
             ("impact", "explosion1.wav"),
@@ -615,6 +616,10 @@ class TankLab(arcade.Window):
     def draw_header(self):
         self.text("title", "TANK MATH", 24, 742, 33, GOLD, bold=True, font=TITLE_FONT)
         self.text("map", "DESFILADEIRO", 27, 716, 11, MUTED, bold=True)
+        self.text(
+            "score", f"PLACAR  {self.score[0]} × {self.score[1]}", 142, 716, 11,
+            GOLD, bold=True, font=MONO,
+        )
 
         for side, x, name in ((0, 282, "SEU TANQUE"), (1, 574, "ADVERSÁRIO")):
             tank = self.game.tanks[side]
@@ -944,6 +949,8 @@ class TankLab(arcade.Window):
             self.shot_effect()
         if previous_phase == "flight" and game.phase == "impact":
             self.impact_effect()
+        if previous_phase != "over" and game.phase == "over" and game.winner is not None:
+            self.score[game.winner] += 1
 
         for side in (0, 1):
             difference = game.tanks[side].hp - self.hp_display[side]
