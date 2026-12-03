@@ -215,8 +215,9 @@ def damage_to(shot, contact, tank, side):
 
 
 class Game:
-    def __init__(self, level=1):
+    def __init__(self, level=1, versus=False):
         self.level = level
+        self.versus = versus  # True = dois jogadores no mesmo teclado
         self.rng = random.Random()
         self.tanks = [Tank(14), Tank(92)]
         self.layers = 3
@@ -236,8 +237,18 @@ class Game:
         self.message = "Ajuste o canhão e escolha mover ou disparar."
 
     @property
+    def human(self):
+        """Lado que está sendo controlado por uma pessoa neste instante."""
+        return self.turn if self.versus else 0
+
+    @property
     def ready(self):
-        return self.turn == 0 and self.phase == "aim"
+        return self.phase == "aim" and (self.versus or self.turn == 0)
+
+    def name(self, side):
+        if self.versus:
+            return f"Jogador {side + 1}"
+        return "Você" if side == 0 else "A CPU"
 
     def preview(self, side=0):
         tank = self.tanks[side]
@@ -245,8 +256,9 @@ class Game:
 
     def aim(self, angle, speed):
         if self.ready:
-            self.tanks[0].angle = clamp(angle, ANGLE_MIN, ANGLE_MAX)
-            self.tanks[0].speed = clamp(speed, SPEED_MIN, SPEED_MAX)
+            tank = self.tanks[self.human]
+            tank.angle = clamp(angle, ANGLE_MIN, ANGLE_MAX)
+            tank.speed = clamp(speed, SPEED_MIN, SPEED_MAX)
 
     def destination(self, side, direction):
         low, high = (8, 42) if side == 0 else (63, 98)
@@ -266,7 +278,7 @@ class Game:
         tank.armored = True
         self.moves[side] += 1
         self.phase, self.timer = "moving", 0.0
-        name = "Você" if side == 0 else "A CPU"
+        name = self.name(side)
         self.message = f"{name} reposicionou o tanque e ativou a blindagem."
         return True
 
@@ -322,12 +334,15 @@ class Game:
         self.turn = 1 - self.turn
         self.number += 1
         self.tanks[self.turn].armored = False
-        self.phase = "aim" if self.turn == 0 else "cpu"
+        self.phase = "aim" if self.versus or self.turn == 0 else "cpu"
         self.timer = 0.0
-        self.message = (
-            "Ajuste a mira ou se reposicione."
-            if self.turn == 0 else "O adversário está escolhendo a jogada."
-        )
+        if self.versus:
+            self.message = f"Vez do Jogador {self.turn + 1}. Ajuste a mira ou se reposicione."
+        else:
+            self.message = (
+                "Ajuste a mira ou se reposicione."
+                if self.turn == 0 else "O adversário está escolhendo a jogada."
+            )
 
     def cpu_action(self):
         profile = LEVELS[self.level]
@@ -525,8 +540,10 @@ class TankLab(arcade.Window):
                 pass
         self.new_game(1)
 
-    def new_game(self, level):
-        self.game = Game(level)
+    def new_game(self, level, versus=False):
+        if hasattr(self, "game") and self.game.versus != versus:
+            self.score = [0, 0]
+        self.game = Game(level, versus)
         self.hp_display = [100.0, 100.0]
         self.sky = 50.0
         self.paused = self.help_open = False
@@ -576,16 +593,43 @@ class TankLab(arcade.Window):
         center_x = WORLD_X + PIXELS_X * WORLD_WIDTH / 2
         return center_x + (x - WORLD_WIDTH / 2) * scale, GROUND_Y + y * scale
 
+    def start_mode(self, index):
+        """0-2 = contra a CPU (dificuldade); 3 = 1x1 no mesmo teclado."""
+        if index == len(LEVELS):
+            self.new_game(1, True)
+        else:
+            self.new_game(index)
+
+    def aim_keys(self):
+        """Teclas (ângulo+, ângulo−, velocidade+, velocidade−) de quem joga agora."""
+        k = arcade.key
+        if not self.game.versus:
+            return k.UP, k.DOWN, k.RIGHT, k.LEFT
+        if self.game.turn == 0:
+            return k.W, k.S, k.E, k.Q
+        return k.UP, k.DOWN, k.PERIOD, k.COMMA
+
+    def aim_hints(self):
+        if not self.game.versus:
+            return "↑ ↓", "← →"
+        return ("W S", "Q E") if self.game.turn == 0 else ("↑ ↓", ", .")
+
+    def move_label(self, action):
+        arrow = "←" if action == "left" else "→"
+        if self.game.versus and self.game.turn == 1:
+            return f"MOVER {arrow}  [{arrow}]"
+        return f"MOVER {arrow}  [{'A' if action == 'left' else 'D'}]"
+
     def current_trajectory(self):
         game = self.game
         if game.phase in ("flight", "impact", "over") and game.shot:
             return game.shot, game.contact, game.t, False
-        shot = game.preview()
+        shot = game.preview(game.human)
         return shot, first_contact(shot, game.tanks, game.layers), 0.0, True
 
     @staticmethod
     def level_box(index):
-        return 920 + index * 108, 722, 100, 34
+        return 920 + index * 80, 722, 74, 34
 
     def draw_button(self, key, box, label, active=True, accent=False):
         hover = active and contains(box, *self.pointer)
@@ -621,7 +665,11 @@ class TankLab(arcade.Window):
             GOLD, bold=True, font=MONO,
         )
 
-        for side, x, name in ((0, 282, "SEU TANQUE"), (1, 574, "ADVERSÁRIO")):
+        names = (
+            ("JOGADOR 1", "JOGADOR 2") if self.game.versus
+            else ("SEU TANQUE", "ADVERSÁRIO")
+        )
+        for side, x, name in ((0, 282, names[0]), (1, 574, names[1])):
             tank = self.game.tanks[side]
             color = TEAM_COLORS[side]
             self.text(f"name{side}", name, x, 763, 11, color, bold=True)
@@ -636,11 +684,13 @@ class TankLab(arcade.Window):
                 x, 715, 9, color, font=MONO,
             )
 
-        self.text("diff", "DIFICULDADE · NOVO DUELO", 920, 770, 10, MUTED, bold=True)
-        for index, level in enumerate(LEVELS):
+        self.text("diff", "MODO · NOVO DUELO", 920, 770, 10, MUTED, bold=True)
+        modes = [level.label for level in LEVELS] + ["1x1"]
+        current = len(LEVELS) if self.game.versus else self.game.level
+        for index, label in enumerate(modes):
             self.draw_button(
-                f"level{index}", self.level_box(index), f"{index + 1}  {level.label}",
-                accent=self.game.level == index,
+                f"level{index}", self.level_box(index), f"{index + 1} {label}",
+                accent=current == index,
             )
 
     def draw_arena(self, shot, contact, t, preview):
@@ -660,11 +710,14 @@ class TankLab(arcade.Window):
             self.text(f"gridy{my}", f"{my} m", 31, y + 4, 9, MUTED, font=MONO)
 
         fill((24, 656, 888, 38), (20, 28, 31, 242))
-        turn = "SUA VEZ" if game.turn == 0 else "VEZ DA CPU"
+        if game.versus:
+            turn = f"VEZ DO JOGADOR {game.turn + 1}"
+        else:
+            turn = "SUA VEZ" if game.turn == 0 else "VEZ DA CPU"
         if game.phase == "over":
             turn = "FIM DO DUELO"
         self.text("turn", turn, 45, 669, 12, TEAM_COLORS[game.turn], bold=True)
-        self.text("status", game.message, 199, 669, 11)
+        self.text("status", game.message, 235, 669, 11)
         self.text("round", f"TURNO {game.number:02d}", 888, 669, 9, MUTED,
                   anchor="right", font=MONO)
 
@@ -771,19 +824,27 @@ class TankLab(arcade.Window):
         if tank.armored:
             arcade.draw_arc_outline(x, ground + 0.62 * scale, 8.7 * scale,
                                     4.9 * scale, (*color, 165), 12, 168, 0.25 * scale)
-        self.text(f"unit{side}", "VOC\u00ca" if side == 0 else "CPU",
-                  x, ground - 20, 9, color, bold=True, anchor="center")
-        if side == 0 and self.game.ready:
+        if self.game.versus:
+            unit = f"J{side + 1}"
+        else:
+            unit = "VOC\u00ca" if side == 0 else "CPU"
+        self.text(f"unit{side}", unit, x, ground - 20, 9, color,
+                  bold=True, anchor="center")
+        if side == self.game.human and self.game.ready:
             arcade.draw_line(px, py, px + 5.7 * scale, py, (*GOLD, 115), 1)
 
     def draw_math(self, shot, contact, t, preview):
         game = self.game
         panel((932, 202, 324, 492))
         x, y = shot.position(t)
-        context = (
-            "MIRA DO JOGADOR" if preview
-            else "DISPARO DO JOGADOR" if shot.side == 0 else "DISPARO DA CPU"
-        )
+        if game.versus:
+            who = f"JOGADOR {shot.side + 1}"
+            context = f"MIRA DO {who}" if preview else f"DISPARO DO {who}"
+        else:
+            context = (
+                "MIRA DO JOGADOR" if preview
+                else "DISPARO DO JOGADOR" if shot.side == 0 else "DISPARO DA CPU"
+            )
         self.text("math_title", "MIRA E IMPACTO", 951, 657, 20, GOLD,
                   bold=True, font=TITLE_FONT)
         self.text("math_context", context, 952, 633, 10, TEAM_COLORS[shot.side], font=MONO)
@@ -831,9 +892,11 @@ class TankLab(arcade.Window):
 
     def draw_controls(self):
         panel((24, 36, 888, 150))
-        tank = self.game.tanks[0]
-        self.text("aim_a", "ÂNGULO   [↑ ↓]", 46, 153, 11, MUTED, bold=True)
-        self.text("aim_v", "VELOCIDADE   [← →]", 480, 153, 11, MUTED, bold=True)
+        game = self.game
+        tank = game.tanks[game.human]
+        hints = self.aim_hints()
+        self.text("aim_a", f"ÂNGULO   [{hints[0]}]", 46, 153, 11, MUTED, bold=True)
+        self.text("aim_v", f"VELOCIDADE   [{hints[1]}]", 480, 153, 11, MUTED, bold=True)
         self.text("aim_a_v", f"{tank.angle:.1f}°", 426, 151, 14, TEAL,
                   anchor="right", font=MONO)
         self.text("aim_v_v", f"{tank.speed:.1f} m/s", 886, 151, 14, TEAL,
@@ -851,6 +914,8 @@ class TankLab(arcade.Window):
         for action, (box, label) in BUTTONS.items():
             if action == "pause" and self.paused:
                 label = "CONTINUAR  [P]"
+            if action in ("left", "right"):
+                label = self.move_label(action)
             self.draw_button(
                 action, box, label,
                 active=active or action == "pause",
@@ -867,6 +932,7 @@ class TankLab(arcade.Window):
         self.text("shortcut_a", f"T  Guia {guide}     V  Ritmo {self.playback}×", 952, 125, 11)
         self.text("shortcut_b", f"M  Som {sound}     H  Ajuda", 952, 100, 11)
         self.text("shortcut_c", "R  Reiniciar     F11  Tela cheia", 952, 74, 11)
+        self.text("shortcut_d", "1 2 3  CPU     4  1x1 (2 jogadores)", 952, 49, 11)
 
     def draw_overlay(self):
         game = self.game
@@ -876,26 +942,38 @@ class TankLab(arcade.Window):
             self.text("help_title", "COMO JOGAR", 266, 552, 28, GOLD,
                       bold=True, font=TITLE_FONT)
             instructions = (
-                "A / D movem até 8 m e consomem o turno.",
+                "Contra a CPU: A / D movem até 8 m. ↑ / ↓ ângulo, ← / → velocidade.",
+                "Espaço dispara. Mover ou disparar encerra o turno.",
                 "Ao mover, você reduz em 35% o dano recebido até sua próxima vez.",
-                "↑ / ↓ ajustam ângulo. ← / → ajustam velocidade. Espaço dispara.",
-                "Impactos derrubam camadas da muralha. Tiros altos ganham dano na descida.",
-                "1 / 2 / 3 selecionam o nível e iniciam um novo duelo.",
-                "P pausa a simulação. V alterna o ritmo. T alterna o guia de mira.",
-                "H ou Esc fecham a ajuda.",
+                "1x1 (tecla 4), jogam em turnos, e o Espaço dispara para quem está na vez:",
+                "   Jogador 1: A / D move · W / S ângulo · Q / E velocidade.",
+                "   Jogador 2: ← / → move · ↑ / ↓ ângulo · vírgula / ponto velocidade.",
+                "Impactos derrubam a muralha. Tiros altos ganham dano na descida.",
+                "1 / 2 / 3 CPU · 4 1x1 · P pausa · V ritmo · T guia · H ou Esc fecham.",
             )
             for i, line in enumerate(instructions):
-                self.text(f"help{i}", line, 266, 503 - i * 40, 13)
+                self.text(f"help{i}", line, 266, 503 - i * 36, 13)
         elif game.phase == "over":
             panel((206, 387, 524, 179), BG, GOLD)
-            title = "VITÓRIA" if game.winner == 0 else "DERROTA" if game.winner == 1 else "EMPATE"
+            if game.winner is None:
+                title = "EMPATE"
+            elif game.versus:
+                title = f"JOGADOR {game.winner + 1} VENCEU"
+            else:
+                title = "VITÓRIA" if game.winner == 0 else "DERROTA"
             self.text("final", title, 468, 503, 31, GOLD,
                       bold=True, anchor="center", font=TITLE_FONT)
-            self.text(
-                "stats",
-                f"{game.shots[0]} disparos  ·  {game.hits[0]} acertos  ·  {game.moves[0]} movimentos",
-                468, 461, 12, anchor="center",
-            )
+            if game.versus:
+                stats = (
+                    f"J1  {game.shots[0]} disparos · {game.hits[0]} acertos"
+                    f"   |   J2  {game.shots[1]} disparos · {game.hits[1]} acertos"
+                )
+            else:
+                stats = (
+                    f"{game.shots[0]} disparos  ·  {game.hits[0]} acertos"
+                    f"  ·  {game.moves[0]} movimentos"
+                )
+            self.text("stats", stats, 468, 461, 12, anchor="center")
             self.text("replay", "R  JOGAR DE NOVO", 468, 421, 13,
                       TEAL, bold=True, anchor="center")
         elif self.paused:
@@ -938,9 +1016,10 @@ class TankLab(arcade.Window):
             return
         dt = min(delta_time, 0.08)
         game = self.game
-        tank = game.tanks[0]
-        da = (int(arcade.key.UP in self.held) - int(arcade.key.DOWN in self.held)) * 30 * dt
-        dv = (int(arcade.key.RIGHT in self.held) - int(arcade.key.LEFT in self.held)) * 10 * dt
+        tank = game.tanks[game.human]
+        up, down, faster, slower = self.aim_keys()
+        da = (int(up in self.held) - int(down in self.held)) * 30 * dt
+        dv = (int(faster in self.held) - int(slower in self.held)) * 10 * dt
         game.aim(tank.angle + da, tank.speed + dv)
 
         previous_shot, previous_phase = game.shot, game.phase
@@ -970,19 +1049,23 @@ class TankLab(arcade.Window):
             spark.life -= dt
         self.particles = [spark for spark in self.particles if spark.life > 0]
 
-    def action(self, name):
+    def action(self, name, side=None):
+        """side: quem apertou (None = quem está na vez, usado pelos botões do mouse)."""
         if self.help_open:
             return
+        game = self.game
+        if side is None:
+            side = game.turn
         if name == "pause":
             self.paused = not self.paused
             self.held.clear()
             self.drag = None
-        elif not self.paused and self.game.ready:
+        elif not self.paused and game.ready and side == game.turn:
             if name == "fire":
-                if self.game.fire(0):
+                if game.fire(side):
                     self.shot_effect()
             else:
-                self.game.move(0, -1 if name == "left" else 1)
+                game.move(side, -1 if name == "left" else 1)
 
     def on_key_press(self, key, modifiers):
         if key == arcade.key.ESCAPE:
@@ -1009,16 +1092,22 @@ class TankLab(arcade.Window):
         elif key == arcade.key.V:
             self.playback = self.playback % 3 + 1
         elif key == arcade.key.R:
-            self.new_game(self.game.level)
-        elif key in (arcade.key.KEY_1, arcade.key.KEY_2, arcade.key.KEY_3):
-            self.new_game((arcade.key.KEY_1, arcade.key.KEY_2, arcade.key.KEY_3).index(key))
-        elif key in (arcade.key.A, arcade.key.D, arcade.key.SPACE):
-            self.action({arcade.key.A: "left", arcade.key.D: "right", arcade.key.SPACE: "fire"}[key])
-        elif key in (arcade.key.UP, arcade.key.DOWN, arcade.key.LEFT, arcade.key.RIGHT):
+            self.new_game(self.game.level, self.game.versus)
+        elif key in (arcade.key.KEY_1, arcade.key.KEY_2, arcade.key.KEY_3, arcade.key.KEY_4):
+            keys = (arcade.key.KEY_1, arcade.key.KEY_2, arcade.key.KEY_3, arcade.key.KEY_4)
+            self.start_mode(keys.index(key))
+        elif key == arcade.key.SPACE:
+            self.action("fire")
+        elif key in (arcade.key.A, arcade.key.D):
+            self.action("left" if key == arcade.key.A else "right", 0)
+        elif self.game.versus and key in (arcade.key.LEFT, arcade.key.RIGHT):
+            self.action("left" if key == arcade.key.LEFT else "right", 1)
+        elif key in self.aim_keys():
             if key not in self.held and not self.paused:
-                tank = self.game.tanks[0]
-                da = 0.5 if key == arcade.key.UP else -0.5 if key == arcade.key.DOWN else 0
-                dv = 0.1 if key == arcade.key.RIGHT else -0.1 if key == arcade.key.LEFT else 0
+                up, down, faster, slower = self.aim_keys()
+                tank = self.game.tanks[self.game.human]
+                da = 0.5 if key == up else -0.5 if key == down else 0
+                dv = 0.1 if key == faster else -0.1 if key == slower else 0
                 self.game.aim(tank.angle + da, tank.speed + dv)
                 self.held.add(key)
 
@@ -1036,9 +1125,9 @@ class TankLab(arcade.Window):
             return
         x, y = self.mouse_point(x, y)
         self.pointer = (x, y)
-        for index in range(len(LEVELS)):
+        for index in range(len(LEVELS) + 1):
             if contains(self.level_box(index), x, y):
-                self.new_game(index)
+                self.start_mode(index)
                 return
         for action, (box, _) in BUTTONS.items():
             if contains(box, x, y):
@@ -1054,7 +1143,7 @@ class TankLab(arcade.Window):
     def set_slider(self, x):
         if self.drag is None or self.paused or self.help_open or not self.game.ready:
             return
-        tank = self.game.tanks[0]
+        tank = self.game.tanks[self.game.human]
         angle, speed = tank.angle, tank.speed
         left, _, width = ANGLE_TRACK if self.drag == "angle" else SPEED_TRACK
         fraction = clamp((x - left) / width, 0, 1)
